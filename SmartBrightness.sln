@@ -1,0 +1,25 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.13.35931.197
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SmartBrightness", "SmartBrightness\SmartBrightness.csproj", "{7B2761FC-9EEF-4E5C-BEA9-206CA5DE0D05}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{7B2761FC-9EEF-4E5C-BEA9-206CA5DE0D05}.Debug|Any CPU.ActiveCfg = Release|Any CPU
+		{7B2761FC-9EEF-4E5C-BEA9-206CA5DE0D05}.Debug|Any CPU.Build.0 = Release|Any CPU
+		{7B2761FC-9EEF-4E5C-BEA9-206CA5DE0D05}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7B2761FC-9EEF-4E5C-BEA9-206CA5DE0D05}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {14F1013F-9C0B-4D36-9C00-2FEC351F02D9}
+	EndGlobalSection
+EndGlobal

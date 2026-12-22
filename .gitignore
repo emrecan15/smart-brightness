@@ -1,0 +1,73 @@
+# Visual Studio
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.rsuser
+
+# Build outputs
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+[Aa]rtifacts/
+[Pp]ublish/
+
+# .NET
+*.dll
+*.exe
+*.pdb
+*.cache
+*.nupkg
+*.snupkg
+
+# NuGet
+**/[Pp]ackages/
+*.nuget.props
+*.nuget.targets
+
+# Test results
+[Tt]est[Rr]esults/
+*.trx
+coverage/
+*.coverage
+*.coveragexml
+
+# IDE settings
+.idea/
+.vscode/
+_ReSharper*/
+*.DotSettings.user
+
+# Logs and temporary files
+*.log
+*.tmp
+*.temp
+
+# Local databases
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.mdf
+*.ldf
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+appsettings.Local.json
+appsettings.Secrets.json
+secrets.json
+*.pfx
+*.publishsettings
+*.pubxml.user
+
+# Operating system
+Thumbs.db
+Desktop.ini
+.DS_Store
