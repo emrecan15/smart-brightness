@@ -1,0 +1,17 @@
+name: Windows
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        configuration: [Debug, Release]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet build SmartBrightness.sln -c ${{ matrix.configuration }} -warnaserror
+      - run: dotnet test SmartBrightness.sln -c ${{ matrix.configuration }} --no-build
