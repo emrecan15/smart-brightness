@@ -36,6 +36,7 @@ internal sealed class WindowOrderService : IDisposable
     private readonly EventBatch batch;
     private readonly DispatcherTimer fallback = new();
     private bool active;
+    private long lastReorder;
 
     public WindowOrderService(Action recover)
     {
@@ -76,6 +77,14 @@ internal sealed class WindowOrderService : IDisposable
     {
         if (!active || (kind >= 0x8000 && (obj != 0 || child != 0 || GetAncestor(hwnd, 2) != hwnd)))
             return;
+        // Do not fight a competing utility that continuously reasserts its own Z order.
+        // Foreground, show and desktop changes still get immediate batched recovery.
+        if (kind == 0x8004)
+        {
+            long now = Environment.TickCount64;
+            if (now - lastReorder < 1000) return;
+            lastReorder = now;
+        }
         batch.Request();
     }
 

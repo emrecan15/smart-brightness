@@ -18,6 +18,7 @@ internal static class Startup
             return;
         }
 
+        using var running = new Mutex(false, @"Local\SmartBrightness.Running.8F6F0AC4");
         System.Windows.Forms.Application.SetHighDpiMode(System.Windows.Forms.HighDpiMode.PerMonitorV2);
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Resources.MergedDictionaries.Add(new ResourceDictionary

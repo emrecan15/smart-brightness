@@ -1,5 +1,5 @@
 # Run on an interactive Windows desktop after building Release. Temporarily dims all screens.
-param([string]$CaptureDirectory)
+param([string]$CaptureDirectory, [string]$Executable, [switch]$Stress, [int]$IdleSeconds = 5)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing
 Add-Type @'
@@ -7,6 +7,10 @@ using System;
 using System.Runtime.InteropServices;
 using System.Text;
 public static class OrderProbe {
+    [DllImport("user32")] public static extern uint GetGuiResources(IntPtr process, uint kind);
+    public static void Hotkey(IntPtr hwnd, int id) {
+        PostMessageW(hwnd, 0x312, new IntPtr(id), new IntPtr(((0x7B-id)<<16)|3));
+    }
     [DllImport("user32")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, uint flags);
     [DllImport("user32")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
     [DllImport("user32")] public static extern bool GetWindowRect(IntPtr hwnd, out System.Drawing.Rectangle rect);
@@ -75,7 +79,8 @@ public static class OrderProbe {
 }
 '@ -ReferencedAssemblies System.Drawing
 [void][OrderProbe]::SetProcessDpiAwarenessContext([IntPtr](-4))
-$exe = (Resolve-Path "$PSScriptRoot\..\SmartBrightness\bin\Release\net10.0-windows\win-x64\SmartBrightness.exe").Path
+if (!$Executable) { $Executable = "$PSScriptRoot\..\SmartBrightness\bin\Release\net10.0-windows\win-x64\SmartBrightness.exe" }
+$exe = (Resolve-Path -LiteralPath $Executable).Path
 if (Get-Process SmartBrightness -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }) {
     throw 'Exit the Release build before testing.'
 }
@@ -128,22 +133,39 @@ function Select-Option($window, $id) {
     $option.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
     Start-Sleep -Milliseconds 200
 }
+function Write-Usage($stage) {
+    $app.Refresh()
+    Write-Output ("{0}: handles={1}, GDI={2}, USER={3}, WS={4:N1} MiB, private={5:N1} MiB, CPU={6} ms" -f $stage,
+        $app.HandleCount, [OrderProbe]::GetGuiResources($app.Handle, 0), [OrderProbe]::GetGuiResources($app.Handle, 1),
+        ($app.WorkingSet64 / 1MB), ($app.PrivateMemorySize64 / 1MB), ($app.TotalProcessorTime - $cpu).TotalMilliseconds)
+}
 $profileRoot = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
 $directory = [IO.Directory]::CreateDirectory((Join-Path $profileRoot 'SmartBrightness'))
 $file = Join-Path $directory.FullName 'settings.json'
-'{"Language":"en","Theme":"Light"}' | Set-Content $file -Encoding ASCII
+$initial = if ($Stress) { 98 } else { 50 }
+@{Language='en';Theme='Light';DefaultBrightness=$initial} | ConvertTo-Json | Set-Content $file -Encoding ASCII
 $original = $env:LOCALAPPDATA
 try {
 $env:LOCALAPPDATA = $profileRoot
 foreach ($cycle in 1..2) {
+    $launch = [Diagnostics.Stopwatch]::StartNew()
     $app = Start-Process -FilePath $exe -ArgumentList '--startup' -PassThru -WindowStyle Hidden
     try {
+        if (!$app.WaitForInputIdle(10000)) { throw 'Startup timeout' }
+        Write-Output "Launch to first GUI idle: $($launch.ElapsedMilliseconds) ms"
         Start-Sleep -Seconds 2
         if ($app.HasExited) { throw "Startup failed $($app.ExitCode)" }
         $app.Refresh()
         $cpu = $app.TotalProcessorTime
         $watch = [Diagnostics.Stopwatch]::StartNew()
-        Start-Sleep -Seconds 5
+        Write-Usage 'Idle start'
+        $remaining = if ($cycle -eq 1) { $IdleSeconds } else { 5 }
+        while ($remaining -gt 0) {
+            $seconds = [Math]::Min($remaining, 60)
+            Start-Sleep -Seconds $seconds
+            $remaining -= $seconds
+            Write-Usage "Idle $([int]$watch.Elapsed.TotalSeconds)s"
+        }
         $app.Refresh()
         [pscustomobject]@{
             Cycle = $cycle
@@ -166,24 +188,50 @@ foreach ($cycle in 1..2) {
         [OrderProbe]::CheckToolWindow($handle)
         [OrderProbe]::Key($handle, 27)
         Start-Sleep -Milliseconds 300
-        foreach ($iteration in 1..4) {
+        $count = if ($Stress -and $cycle -eq 1) { 101 } else { 4 }
+        foreach ($iteration in 1..$count) {
             if ([OrderProbe]::IsWindowVisible($handle)) { throw 'Flyout failed to dismiss' }
             [OrderProbe]::TrayClick($handle)
             $panel = Find-AppWindow TrayFlyout
-            if ($iteration -lt 4) {
+            if ($iteration % 25 -eq 0) { Write-Usage "Flyout $iteration" }
+            if ($iteration -lt $count) {
                 [OrderProbe]::TrayClick($handle)
                 Start-Sleep -Milliseconds 300
             }
         }
         Save-WindowImage $panel "flyout-$cycle"
         $slider = (Find-ControlById $panel Level).GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
-        if ($cycle -eq 1 -and $slider.Current.Value -ne 50) { throw 'Incorrect first-run brightness' }
+        if ($cycle -eq 1 -and $slider.Current.Value -ne $initial) { throw 'Incorrect first-run brightness' }
         if ($cycle -eq 2 -and $slider.Current.Value -ne 65) { throw 'Level not restored' }
         $before = $slider.Current.Value
         [OrderProbe]::Key($handle, 39)
         Start-Sleep -Milliseconds 150
         if ($slider.Current.Value -ne ($before + 1)) { throw 'Arrow key failed' }
-        foreach ($value in 50..99) { $slider.SetValue($value) }
+        $slider.SetValue(85)
+        [OrderProbe]::Hotkey($handle, 2)
+        Start-Sleep -Milliseconds 150
+        if ($slider.Current.Value -ne 90) { throw 'Increase failed' }
+        [OrderProbe]::Hotkey($handle, 3)
+        Start-Sleep -Milliseconds 150
+        if ($slider.Current.Value -ne 85) { throw 'Decrease failed' }
+        $adjust = [Diagnostics.Stopwatch]::StartNew()
+        foreach ($i in 1..200) { $slider.SetValue(80 + (($i-1) % 20)) }
+        Write-Output "200 UI Automation slider changes in $($adjust.ElapsedMilliseconds) ms"
+        if ($Stress -and $cycle -eq 1) {
+            foreach ($i in 1..20) {
+                [OrderProbe]::Hotkey($handle, 4)
+                Start-Sleep -Milliseconds 70
+                [OrderProbe]::Hotkey($handle, 4)
+                Start-Sleep -Milliseconds 70
+                Invoke-ControlButton $panel SettingsButton
+                $window = Find-AppWindow SettingsWindow
+                Invoke-ControlButton $window CloseButton
+                Start-Sleep -Milliseconds 150
+                [OrderProbe]::TrayClick($handle)
+                $panel = Find-AppWindow TrayFlyout
+                if ($i % 5 -eq 0) { Write-Usage "Settings and pause $i" }
+            }
+        }
         [OrderProbe]::CheckPanel([IntPtr]$panel.Current.NativeWindowHandle, $app.Id)
         Invoke-ControlButton $panel PauseButton
         if ((Find-ControlById $panel PauseButton).Current.Name -notin 'Resume',('S' + [char]252 + 'rd' + [char]252 + 'r')) { throw 'Pause failed' }
@@ -201,9 +249,20 @@ foreach ($cycle in 1..2) {
         [OrderProbe]::CheckPanel([IntPtr]$settings.Current.NativeWindowHandle, $app.Id)
         Save-WindowImage $settings "general-$cycle"
         Select-Option $settings DisplayTab
+        $default = (Find-ControlById $settings DefaultSlider).GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+        if ($default.Current.Value -ne $initial) { throw 'Reset changed configured default' }
         $displayLevel = (Find-ControlById $settings Level).GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
         if ($displayLevel.Current.Value -ne 65) { throw 'Settings changed active brightness' }
         Save-WindowImage $settings "display-$cycle"
+        Select-Option $settings ShortcutsTab
+        Save-WindowImage $settings "shortcuts-$cycle"
+        $switch = (Find-ControlById $settings IncreaseToggle).GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+        $switch.Toggle()
+        Start-Sleep -Milliseconds 150
+        if ($switch.Current.ToggleState -ne 'Off') { throw 'Disable shortcut failed' }
+        $switch.Toggle()
+        Start-Sleep -Milliseconds 150
+        if ($switch.Current.ToggleState -ne 'On') { throw 'Enable shortcut failed' }
         Select-Option $settings AppearanceTab
         Select-Option $settings DarkTheme
         Save-WindowImage $settings "appearance-$cycle"

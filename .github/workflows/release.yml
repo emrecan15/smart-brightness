@@ -1,0 +1,38 @@
+name: Release packages
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify both configurations
+        shell: pwsh
+        run: |
+          foreach ($config in 'Debug','Release') {
+            dotnet build SmartBrightness.sln -c $config -warnaserror
+            if ($LASTEXITCODE) { exit 1 }
+            dotnet test SmartBrightness.sln -c $config --no-build
+            if ($LASTEXITCODE) { exit 1 }
+          }
+      - name: Package with Inno Setup 6
+        shell: pwsh
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --version=6.7.3 -y --no-progress
+            if ($LASTEXITCODE) { exit 1 }
+          }
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { '' }
+          ./scripts/Package.ps1 -ExpectedTag $tag
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SmartBrightness-win-x64
+          path: artifacts/release/*/*
+          if-no-files-found: error

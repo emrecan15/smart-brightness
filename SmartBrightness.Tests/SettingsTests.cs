@@ -158,4 +158,86 @@ public sealed class SettingsTests : IDisposable
         using var restored = new SettingsService(FileName);
         Assert.Equal(60, restored.Values.DefaultBrightness);
     }
+
+    [Fact]
+    public void LegacySettingsGainHotkeysAndPreserveDisconnectedScreens()
+    {
+        File.WriteAllText(FileName, """
+            {"Version":1,"Language":"tr","DefaultBrightness":43,"Levels":{"disconnected":25}}
+            """);
+        using (var store = new SettingsService(directory))
+        {
+            Assert.Equal(new BindingKey(3, 0x7A), store.Values.Shortcuts[Shortcut.Reset]);
+            Assert.False(store.Values.Linked);
+            store.Values.Shortcuts[Shortcut.Pause] = new(6, 71, false);
+            store.Values.Linked = true;
+            store.Schedule();
+        }
+        using var next = new SettingsService(directory);
+        Assert.Equal(new BindingKey(6, 71, false), next.Values.Shortcuts[Shortcut.Pause]);
+        Assert.Equal(25, next.Values.Levels["disconnected"]);
+        Assert.True(next.Values.Linked);
+        Assert.Equal("tr", next.Values.Language);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void EmergencyRecoveryWorksWithEitherFileAndMemorySetting(bool remember, bool corrupt)
+    {
+        Display screen = new("a", "Display 1", new(0, 0, 1024, 768), true);
+        using (var store = new SettingsService(directory))
+        {
+            store.Values.RememberBrightness = remember;
+            store.Values.DefaultBrightness = 33;
+            var state = new BrightnessController(store.Values);
+            state.Set("a", 10);
+            state.Store(store.Values);
+            store.Schedule();
+            store.Flush();
+            state.Set("a", 15);
+            state.Store(store.Values);
+            store.Schedule();
+            state.Reset();
+            store.Values.RecoverOnLaunch = true;
+            state.Store(store.Values);
+            store.Flush(reset: true);
+        }
+        if (corrupt) File.WriteAllText(FileName, "damaged");
+        using (var next = new SettingsService(directory))
+        {
+            var state = new BrightnessController(next.Values);
+            state.Reconcile([], next.Values);
+            Assert.True(next.Values.RecoverOnLaunch);
+            state.Reconcile([screen], next.Values);
+            Assert.Equal(100, state.Get("a"));
+            Assert.False(next.Values.RecoverOnLaunch);
+            Assert.Equal(33, state.Get("new"));
+            state.Store(next.Values);
+            next.Schedule();
+        }
+        using var later = new SettingsService(directory);
+        Assert.Equal(remember ? 100 : 33, new BrightnessController(later.Values).Get("a"));
+    }
+
+    [Fact]
+    public void NormalResetWithRememberOffOnlyAffectsCurrentSession()
+    {
+        using (var store = new SettingsService(directory))
+        {
+            store.Values.DefaultBrightness = 63;
+            store.Values.RememberBrightness = false;
+            var state = new BrightnessController(store.Values);
+            state.Set("a", 12);
+            state.Reset();
+            state.Store(store.Values);
+            Assert.Equal(100, state.Get("a"));
+            store.Schedule();
+        }
+        using var next = new SettingsService(directory);
+        Assert.Equal(63, new BrightnessController(next.Values).Get("a"));
+        Assert.Empty(next.Values.Levels);
+    }
 }

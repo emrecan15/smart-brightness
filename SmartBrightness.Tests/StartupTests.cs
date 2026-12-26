@@ -76,6 +76,21 @@ public class StartupTests
         Assert.True(StartupService.IsStartup(["--STARTUP"]));
     }
 
+    [Fact]
+    public void MovedAppOnlyRepairsTheCommandAfterExplicitOptIn()
+    {
+        var stub = new Stub { Command = @"C:\Old\SmartBrightness.exe --startup" };
+        var service = new StartupService(stub, App, _ => true);
+        service.Refresh();
+        Assert.True(service.DifferentPath);
+        Assert.False(service.Enabled);
+        Assert.Equal(0, stub.Writes);
+        service.Refresh(true);
+        Assert.True(service.Enabled);
+        Assert.False(service.DifferentPath);
+        Assert.Equal(1, stub.Writes);
+    }
+
     [Theory]
     [InlineData(-1850, 5)]
     [InlineData(-60, 1045)]

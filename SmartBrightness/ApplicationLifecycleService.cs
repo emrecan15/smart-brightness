@@ -28,7 +28,7 @@ internal sealed class ApplicationLifecycleService : IDisposable
     private readonly Forms.ContextMenuStrip menu = new();
     private readonly TrayIcon tray;
     private readonly uint taskbarCreated = RegisterWindowMessage("TaskbarCreated");
-    private readonly bool hotkey;
+    private readonly Hotkeys hotkeys;
     private IReadOnlyList<Display> displays = Array.Empty<Display>();
     private bool retry, dimError;
     private string language;
@@ -52,7 +52,15 @@ internal sealed class ApplicationLifecycleService : IDisposable
         topology = new EventBatch(350, Refresh);
         tray = new TrayIcon(flyout.Handle);
         HwndSource.FromHwnd(flyout.Handle).AddHook(Message);
-        hotkey = RegisterHotKey(flyout.Handle, 1, 0x4003, 0x7A);
+        hotkeys = new(Settings, new WindowHotkeys(flyout.Handle));
+        flyout.LinkedToggle.Click += (_, _) =>
+        {
+            Settings.Linked = flyout.LinkedToggle.IsChecked == true;
+            if (Settings.Linked && displays.Count > 1)
+                brightness.Change(displays, true, displays[0].Id, brightness.Get(displays[0].Id));
+            Apply();
+            Save();
+        };
         flyout.SettingsButton.Click += (_, _) => OpenSettings();
         flyout.PauseButton.Click += (_, _) => Pause();
         flyout.ResetButton.Click += (_, _) => Reset();
@@ -80,10 +88,10 @@ internal sealed class ApplicationLifecycleService : IDisposable
         flyout.Hide();
         if (settingsWindow == null)
         {
-            settingsWindow = new(Settings, startup, ChangeLevel);
+            settingsWindow = new(Settings, startup, hotkeys, ChangeLevel);
             settingsWindow.Levels.Build(displays, brightness);
             settingsWindow.PreferencesChanged += PreferencesChanged;
-            settingsWindow.Restore += () => Reset(50);
+            settingsWindow.Restore += () => Reset(restoreDefaults: true);
             settingsWindow.Closed += (_, _) => settingsWindow = null;
             UpdateViews();
         }
@@ -106,6 +114,8 @@ internal sealed class ApplicationLifecycleService : IDisposable
 
     private nint Message(nint window, int message, nint wParam, nint lParam, ref bool handled)
     {
+        // Release registrations while the HWND is still valid, before Application.Run returns.
+        if (message == 0x0002) hotkeys.Dispose(); // WM_DESTROY
         if (message == TrayIcon.Callback)
         {
             if (lParam == 0x202) // WM_LBUTTONUP
@@ -115,7 +125,22 @@ internal sealed class ApplicationLifecycleService : IDisposable
             }
             if (lParam == 0x205) ShowMenu();
         }
-        if (message == 0x312 && wParam == 1) Reset();
+        if (message == 0x312 && hotkeys.Resolve((int)wParam) is { } action)
+        {
+            handled = true;
+            if (settingsWindow?.CaptureRegistered(action) == true) return 0;
+            switch (action)
+            {
+                case Shortcut.Reset: Reset(emergency: true); break;
+                case Shortcut.Pause: Pause(); break;
+                default:
+                    Settings.RecoverOnLaunch = false;
+                    brightness.Adjust(displays, action == Shortcut.Increase);
+                    Apply();
+                    Save();
+                    break;
+            }
+        }
         if (taskbarCreated != 0 && message == taskbarCreated)
         {
             tray.Publish();
@@ -140,8 +165,8 @@ internal sealed class ApplicationLifecycleService : IDisposable
             retry = false;
             if (!next.SequenceEqual(displays))
             {
+                brightness.Reconcile(next, Settings, displays);
                 displays = next;
-                foreach (var display in displays) brightness.Connect(display.Id);
                 Bind();
                 Save();
             }
@@ -160,6 +185,8 @@ internal sealed class ApplicationLifecycleService : IDisposable
     private void Bind()
     {
         flyout.Levels.Build(displays, brightness);
+        flyout.LinkedToggle.Visibility = displays.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        flyout.LinkedToggle.IsChecked = Settings.Linked;
         settingsWindow?.Levels.Build(displays, brightness);
     }
 
@@ -188,7 +215,8 @@ internal sealed class ApplicationLifecycleService : IDisposable
 
     private void ChangeLevel(string id, int value)
     {
-        brightness.Set(id, value);
+        Settings.RecoverOnLaunch = false;
+        brightness.Change(displays, Settings.Linked, id, value);
         Apply();
         Save();
     }
@@ -199,11 +227,14 @@ internal sealed class ApplicationLifecycleService : IDisposable
         Apply();
     }
 
-    private void Reset(int value = 100)
+    private void Reset(bool emergency = false, bool restoreDefaults = false)
     {
-        brightness.Reset(value);
-        Settings.DefaultBrightness = value;
-        foreach (var display in displays) brightness.Connect(display.Id);
+        if (restoreDefaults) brightness.RestoreDefaults(Settings);
+        else
+        {
+            brightness.Reset();
+            Settings.RecoverOnLaunch |= emergency;
+        }
         Apply();
         settingsWindow?.UpdateLabels();
         brightness.Store(Settings);
@@ -221,7 +252,9 @@ internal sealed class ApplicationLifecycleService : IDisposable
     private void UpdateViews()
     {
         string notice = retry ? Text("MonitorError") : dimError ? Text("DimError") : store.Failed ? Text("SaveError") : "";
-        flyout.Update(brightness, notice, hotkey);
+        var reset = hotkeys[Shortcut.Reset];
+        flyout.Update(brightness, notice, hotkeys.Available(Shortcut.Reset)
+            ? Text("ResetAll") + "  " + reset : reset.Enabled ? Text("HotkeyError") : Text("ResetAll"));
         if (settingsWindow != null)
         {
             settingsWindow.Levels.Update(brightness);
@@ -258,7 +291,7 @@ internal sealed class ApplicationLifecycleService : IDisposable
         if (HwndSource.FromHwnd(flyout.Handle) is { } source)
         {
             source.RemoveHook(Message);
-            if (hotkey) LogFailure(UnregisterHotKey(flyout.Handle, 1));
+            hotkeys.Dispose();
         }
         tray.Dispose();
         menu.Dispose();

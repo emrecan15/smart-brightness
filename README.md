@@ -1,83 +1,45 @@
 # SmartBrightness
 
-SmartBrightness dims the Windows desktop below the monitor's hardware minimum. It blends black over each display without changing the monitor, gamma ramp or power settings. The percentage controls the blend and is not a calibrated luminance measurement.
+SmartBrightness dims each Windows display below its hardware minimum. A transparent black layer softens bright apps in dark rooms without changing monitor settings, gamma or color temperature. Mouse and keyboard input pass through the layer.
 
-## Run
+![SmartBrightness flyout](docs/flyout.png)
 
-Use Windows 10 or 11 x64 with the .NET 10 Desktop Runtime. Exit any legacy copy first to avoid stacking two dimmers. Launch SmartBrightness.exe. Each screen starts at **50%** as in the original application.
+## Install
 
-- Left-click the tray icon to toggle the brightness flyout. A second normal launch opens the same panel. Adjust each display from 10% to 100%. Escape or clicking outside closes the panel and leaves dimming active.
-- Pause removes all overlays. Resume uses the selected levels, including edits made while paused. Pause applies to the current session.
-- **Ctrl + Alt + F11** resets every screen and the new-display default to 100%. The tray menu and flyout also offer this reset. It clears remembered levels for disconnected displays, cancels the pending save and refreshes both settings and backup immediately. Use **Settings → Display → Restore brightness defaults** to return to 50%.
-- Open **Settings** with the gear or the tray menu. Use **General** for startup, language and memory, **Display** for monitor levels, **Appearance** for System, Light or Dark mode and accent, and **About** for the developer, version and project links. Exit from Settings or the tray. Normal operation is offline. Opening a project link launches the default browser.
+For **Windows 10 and 11, x64**. Both builds include the .NET desktop runtime. Choose one from [Releases](https://github.com/emrecan15/smart-brightness/releases).
 
-## Preferences and startup
+- **Installer** — Run `SmartBrightness-Setup-2.0.0-x64.exe` to install for your account. The installer adds a Start menu shortcut and offers a desktop shortcut. Exit SmartBrightness before upgrading. Uninstall from Windows Settings to remove the app and its startup entry. Your preferences stay on disk.
+- **Portable** — Extract `SmartBrightness-Portable-2.0.0-x64.zip` and run `SmartBrightness.exe`. Keep the folder in a stable location if you enable startup. Disable startup before moving or deleting the folder.
 
-SettingsService reads `%LocalAppData%\SmartBrightness\settings.json` before creating overlays. Schema 1 includes startup preferences, the new-display default, monitor levels, language, theme and accent choice. Initial language follows Windows UI language for Turkish and falls back to English. The default theme follows Windows with an ocean blue accent. With remembering enabled, disconnected screens retain their levels by monitor ID. Turning remembering off keeps current levels until exit and starts the next session at the configured default.
+Exit any original WinForms copy first. It can run separately and double the dimming. The installer does not remove standalone copies.
 
-Slider changes take effect immediately. Disk writes coalesce for 450 ms and flush on graceful exit. A same-directory temporary file replaces the previous settings atomically. If parsing fails, the app attempts `settings.json.bak` and then defaults. A damaged primary is preserved as `settings.json.corrupt` on replacement.
+## Use
 
-**Start with Windows** is off by default. The switch controls a single [per-user Run value](https://learn.microsoft.com/en-us/windows/win32/setupapi/run-and-runonce-registry-keys) named SmartBrightness under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. It points to the quoted executable with `--startup`, which launches silently even when **Start minimized** is off. Enable it from a permanent application location. Re-register manually after moving the executable. The app never restores registration from JSON alone. It reads Explorer's optional StartupApproved metadata as a best-effort indicator of Windows-side disablement and never writes it. Windows controls the actual launch.
+Left-click the tray icon to adjust brightness from **10% to 100%**. The first launch starts at 50%. Click outside or press Escape to close the flyout. Right-click the tray icon for pause, reset, settings and exit.
 
-## Build and test
+Each display has its own slider. With multiple displays, turn on **Link displays** to match the main screen and move all connected sliders together. Unplugged screens keep their saved levels. Pause temporarily removes dimming.
 
-From the repository root on x64 Windows with the .NET 10 SDK, run the following in PowerShell. Initial restore needs the test packages from NuGet or a populated local cache. The application itself has no third-party packages.
+### Default shortcuts
 
-```powershell
-dotnet restore SmartBrightness.sln
-foreach ($config in 'Debug','Release') {
-    dotnet build SmartBrightness.sln -c $config --no-restore -warnaserror
-    dotnet test SmartBrightness.sln -c $config --no-build
-}
-.\SmartBrightness\bin\Release\net10.0-windows\win-x64\SmartBrightness.exe
-```
+| Keys | Action |
+| --- | --- |
+| Ctrl + Alt + F10 | Increase every connected display by 5 percentage points |
+| Ctrl + Alt + F9 | Decrease every connected display by 5 percentage points |
+| Ctrl + Alt + F8 | Pause or resume dimming |
+| **Ctrl + Alt + F11** | **Emergency reset to 100%** |
 
-Windows CI runs both configurations. The test suite includes a small real popup and requires Windows. On an interactive desktop, exit the app and run `powershell.exe -NoProfile -File .\scripts\Smoke.ps1` for an additional two-cycle check. It temporarily dims every screen, opens the panel and drives it through UI Automation. Leave focus unchanged during testing. The script gives the child process a temporary LocalAppData directory. For PNG captures pass `-CaptureDirectory` followed by an existing absolute directory outside Git tracking. Registration tests use a stub and the interactive test leaves the Windows startup switch untouched.
+With linking off, each display changes from its own level. In **Settings → Shortcuts**, select a combination to change it or use its switch to disable it. A conflicting replacement leaves the previous shortcut in place.
 
-## Why the overlay changed
+![Keyboard shortcut settings](docs/shortcuts.png)
 
-The original WinForms code set TopMost once on load, covered the union of all screens and overwrote the initial opacity. It never recovered from a competing topmost window. This is a plausible explanation for reports on Windows 11. The exact original incident was not reproduced.
+### Recovery and preferences
 
-- **Startup** uses a session-local named event to signal the first WPF dispatcher. **ApplicationLifecycleService** owns the tray, fixed reset shortcut and display, resume and TaskbarCreated notifications. **TrayIcon** uses the shell's [icon rectangle](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shell_notifyicongetrect) with cursor fallback. WinForms provides the tray menu, screen geometry and process DPI initialization. **TrayFlyout** and the on-demand **SettingsWindow** share WPF monitor rows, resource dictionaries, ThemeService and LocalizationService.
-- **MonitorService** enumerates physical pixel bounds under PerMonitorV2. It prefers a [monitor interface path](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-enumdisplaydevicesw) and falls back to a display name. Driver or port changes can change identities. Cloned outputs sharing a desktop region cannot have independent overlays.
-- **BrightnessController** stores levels in memory. Alpha is the nearest byte to `255 × (100 − brightness) / 100`, with half values rounded up. **OverlayService** reuses surviving windows, moves resized displays and destroys unused overlays. Native failures are isolated by display and retried on subsequent changes.
-- **NativeOverlay** uses a black popup with [layered click-through](https://learn.microsoft.com/en-us/windows/win32/winmsg/window-features#layered-windows), tool-window and no-activation styles. Slider updates change constant alpha without a render loop. **NativeMethods** holds the interop declarations.
-- **WindowOrderService** groups external [WinEvents](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwineventhook) in 90 ms batches. It restores topmost order with [SetWindowPos](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowpos) and SWP_NOACTIVATE, then raises visible controls. Only hook registration failure enables an eight-second fallback. Pausing or removing the last overlay stops monitoring.
+If the screen is too dark, use the emergency shortcut or right-click the tray icon and choose **Reset all monitors**. Both set current and remembered levels to 100% without changing your default for new displays. The emergency shortcut also starts the next session at 100%, even when remembering levels is off. Deliberate brightness adjustments cancel this one-time recovery. **Settings → Display → Restore brightness defaults** returns the default and all levels to 50%.
 
-## Phase 2 validation
+English and Turkish, system/light/dark themes and optional Windows startup are available in Settings. Both builds share `%LocalAppData%\SmartBrightness\settings.json`. When remembering is off, regular launches use the configured default. Startup runs silently in the tray. The app operates offline.
 
-Windows 11 build 26300 with .NET SDK 10.0.405. Debug and Release each passed 29 tests. In addition to Phase 1 checks, the suite covers JSON recovery and atomic replacement, pending saves, disconnected displays, reset, startup registration and negative-coordinate positioning. Off-screen WPF tests render two synthetic monitor rows at 100%, 125% and 150% in both languages.
+## Compatibility
 
-Two interactive Release cycles verified the startup argument, second instance, flyout tool-window style, repeated open/close via simulated tray messages, Escape and arrow messages, 50 slider updates, pause/resume, simulated emergency reset, panel order, competing topmost popup, settings tabs, live theme and language changes, restoration after restart and clean exit. Window captures on one physical display were reviewed in English and Turkish. No screenshots are tracked.
+Software dimming changes perceived brightness. It cannot guarantee coverage of secure desktops, protected Windows surfaces or exclusive fullscreen applications. Some topmost windows can compete for position. Mirrored screens sharing one desktop area cannot be dimmed independently. Tray wheel control is omitted because Windows does not supply a reliable wheel delta through the notification icon callback.
 
-| Idle sample before opening flyout | Process CPU time | Working set | Private bytes |
-| --- | ---: | ---: | ---: |
-| 5.005 s | 0 ms | 111.6 MiB | 56.1 MiB |
-| 5.010 s | 0 ms | 111.7 MiB | 56.3 MiB |
-
-The working set increased about 4.9 MiB over Phase 1. Zero recorded CPU time during these short intervals is subject to timer resolution. The samples do not establish long-term CPU or memory usage.
-
-## Phase 1 validation
-
-Local Windows 11 build 26300, SDK 10.0.405. Debug and Release each passed nine tests. Coverage includes range and alpha, topology changes with synthetic displays, independent state, cleanup and failure recovery, pause/reset, event batching and a native popup's styles, hit testing, foreground preservation and destruction.
-
-The interactive script passed twice on the final Release build. A separate topmost test popup overtook the dimmer and the dimmer recovered without changing foreground. Other checks covered second launch, PerMonitorV2 on the panel, panel order, 50 successive slider values, pause/resume, reset, a simulated WM_HOTKEY and normal exit.
-
-| Idle sample before opening panel | Process CPU time | Working set | Private bytes |
-| --- | ---: | ---: | ---: |
-| 5.013 s | 0 ms | 106.8 MiB | 55.1 MiB |
-| 5.004 s | 15.625 ms | 106.7 MiB | 55.1 MiB |
-
-These short samples measure the new process only. An older standalone copy was running separately. CPU timing has finite resolution. GPU load, long-term behavior and input latency were not measured.
-
-### Remaining physical checks
-
-Repeat on Windows 10 and 11 with the legacy copy closed. Check actual login startup, Windows-side disabling, system theme changes, physical clicks on the tray icon and outside the flyout, and taskbar placement and overflow. No real startup registration was modified by the automated checks.
-
-- Alt+Tab, Win+D, Start, notifications, Task Manager, virtual desktop switches and borderless fullscreen. Check dimming returns on the ordinary desktop without stealing focus. Check typing, scrolling, drag-and-drop and actual mouse dragging of the slider.
-- Attach, rotate, rescale, change resolution, swap primary and unplug mixed-DPI screens, including a screen left of the primary. Check coverage, selection and retained levels.
-- Sleep and resume, restart Explorer, reopen the tray and use the physical emergency shortcut. Verify a single icon, correct bounds and full brightness after exit.
-
-Secure desktops including secure UAC prompts, protected shell surfaces and exclusive fullscreen can bypass normal desktop overlays. Virtual desktops may cloak windows. Other applications can continually reassert topmost order. SmartBrightness does not bypass those restrictions.
-
-[MIT license](LICENSE)
+[Build and verification](docs/verification.md) · [MIT license](LICENSE)

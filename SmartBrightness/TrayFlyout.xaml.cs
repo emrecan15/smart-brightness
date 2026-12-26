@@ -92,13 +92,13 @@ public partial class TrayFlyout : Window
             Math.Clamp(y, work.Top + gap, Math.Max(work.Top + gap, work.Bottom - height - gap)));
     }
 
-    internal void Update(BrightnessController brightness, string notice, bool hotkey)
+    internal void Update(BrightnessController brightness, string notice, string resetTip)
     {
         Levels.Update(brightness);
         PauseIcon.Text = brightness.Paused ? "\uE768" : "\uE769";
         PauseLabel.Text = Text(brightness.Paused ? "Resume" : "Pause");
         AutomationProperties.SetName(PauseButton, PauseLabel.Text);
-        ResetButton.ToolTip = hotkey ? Text("ResetAll") + "  Ctrl + Alt + F11" : Text("HotkeyError");
+        ResetButton.ToolTip = resetTip;
         Notice.Text = notice;
         Notice.Visibility = notice.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }

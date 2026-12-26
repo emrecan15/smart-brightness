@@ -19,14 +19,16 @@ public partial class SettingsWindow : Window
     internal event Action? Restore;
     private bool updating;
 
-    internal SettingsWindow(AppSettings settings, StartupService startup, Action<string, int> change)
+    internal SettingsWindow(AppSettings settings, StartupService startup, Hotkeys hotkeys, Action<string, int> change)
     {
         this.settings = settings;
         this.startup = startup;
         InitializeComponent();
         Levels = new(Rows, change);
-        pages = [GeneralPage, DisplayPage, AppearancePage, AboutPage];
-        foreach (var tab in new[] { GeneralTab, DisplayTab, AppearanceTab, AboutTab })
+        this.hotkeys = hotkeys;
+        BuildShortcuts();
+        pages = [GeneralPage, DisplayPage, ShortcutsPage, AppearancePage, AboutPage];
+        foreach (var tab in new[] { GeneralTab, DisplayTab, ShortcutsTab, AppearanceTab, AboutTab })
             tab.Checked += (_, _) => SelectPage((string)tab.Tag);
         GeneralTab.IsChecked = true;
         MinimizeToggle.IsChecked = settings.StartMinimized;
@@ -69,7 +71,8 @@ public partial class SettingsWindow : Window
         CloseButton.Click += (_, _) => Close();
         ExitButton.Click += (_, _) => Application.Current.Shutdown();
         TitleBar.MouseLeftButtonDown += (_, e) => { if (e.LeftButton == MouseButtonState.Pressed) DragMove(); };
-        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape && !LanguageBox.IsDropDownOpen && !AccentBox.IsDropDownOpen) Close(); };
+        PreviewKeyDown += OnShortcutKey;
+        Deactivated += (_, _) => EndCapture();
         RepoButton.Click += (_, _) => Visit("");
         LicenseButton.Click += (_, _) => Visit("/blob/main/LICENSE");
         UpdateLabels();
@@ -83,6 +86,8 @@ public partial class SettingsWindow : Window
 
     private void SelectPage(string key)
     {
+        EndCapture();
+        PageScroll.ScrollToTop();
         foreach (var page in pages) page.Visibility = page.Name == key + "Page" ? Visibility.Visible : Visibility.Collapsed;
         Heading.SetResourceReference(TextBlock.TextProperty, key);
     }
@@ -98,7 +103,8 @@ public partial class SettingsWindow : Window
         updating = true;
         WindowsToggle.IsChecked = startup.Enabled;
         WindowsToggle.IsEnabled = !startup.Blocked;
-        StartupNotice.Text = startup.Blocked ? Text("Blocked") : startup.Error ? Text("StartError") : "";
+        StartupNotice.Text = startup.Blocked ? Text("Blocked") : startup.Error ? Text("StartError") :
+            startup.DifferentPath ? Text("Moved") : "";
         StartupNotice.Visibility = StartupNotice.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         DefaultSlider.Value = settings.DefaultBrightness;
         DefaultValue.Text = settings.DefaultBrightness + "%";

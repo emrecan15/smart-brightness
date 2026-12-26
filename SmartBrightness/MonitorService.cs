@@ -27,10 +27,11 @@ internal static class MonitorService
             const uint InterfaceName = 1;
             string id = info.Device;
             if (EnumDisplayDevices(info.Device, 0, ref device, InterfaceName)
-                && !string.IsNullOrEmpty(device.Id) && !ids.Contains(device.Id))
+                && !string.IsNullOrWhiteSpace(device.Id) && !ids.Contains(device.Id))
                 id = device.Id;
 
-            ids.Add(id);
+            if (string.IsNullOrWhiteSpace(id) || !ids.Add(id))
+                id = $"Monitor-{monitor:X}";
             var r = info.Bounds;
             displays.Add(new Display(id, info.Device.Replace(@"\\.\DISPLAY", "Display "),
                 Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom), (info.Flags & 1) != 0));

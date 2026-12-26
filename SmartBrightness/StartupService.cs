@@ -53,6 +53,7 @@ internal sealed class StartupService(IStartupRegistration registration, string e
     public bool Enabled { get; private set; }
     public bool Blocked { get; private set; }
     public bool Error { get; private set; }
+    public bool DifferentPath { get; private set; }
     private string Command => $"\"{executable}\" {Switch}";
 
     // Only a direct user action passes a value. Reading preferences never registers anything.
@@ -73,7 +74,10 @@ internal sealed class StartupService(IStartupRegistration registration, string e
                     Error = true;
                 else registration.Write(Command);
             }
-            Enabled = !Blocked && string.Equals(registration.Command, Command, StringComparison.OrdinalIgnoreCase);
+            string? current = registration.Command;
+            bool matches = string.Equals(current, Command, StringComparison.OrdinalIgnoreCase);
+            Enabled = !Blocked && matches;
+            DifferentPath = !matches && !string.IsNullOrEmpty(current);
         }
         catch (Exception ex) when (ex is IOException or SecurityException or UnauthorizedAccessException)
         {
