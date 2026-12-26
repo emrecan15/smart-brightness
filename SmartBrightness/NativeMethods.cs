@@ -10,7 +10,7 @@ internal static class NativeMethods
     internal const uint WS_EX_LAYERED = 0x80000, WS_EX_TRANSPARENT = 0x20,
         WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x8000000;
     internal const uint SWP_NOACTIVATE = 0x10, SWP_SHOWWINDOW = 0x40,
-        SWP_NOMOVE = 2, SWP_NOSIZE = 1;
+        SWP_NOMOVE = 2, SWP_NOSIZE = 1, SWP_NOZORDER = 4;
     internal static readonly nint HWND_TOPMOST = -1;
 
     internal static void Check(bool ok)
@@ -97,4 +97,29 @@ internal static class NativeMethods
     internal static extern bool RegisterHotKey(nint hwnd, int id, uint modifiers, uint key);
     [DllImport(User, SetLastError = true)]
     internal static extern bool UnregisterHotKey(nint hwnd, int id);
+    [DllImport(User)]
+    internal static extern uint GetDpiForWindow(nint hwnd);
+    [DllImport(User)]
+    internal static extern bool SetForegroundWindow(nint hwnd);
+    [DllImport(User, SetLastError = true)]
+    private static extern uint GetWindowLongW(nint hwnd, int index);
+    [DllImport(User, SetLastError = true)]
+    private static extern uint SetWindowLongW(nint hwnd, int index, uint value);
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
+
+    internal static void RoundCorners(nint hwnd)
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        int round = 2;
+        _ = DwmSetWindowAttribute(hwnd, 33, ref round, sizeof(int));
+    }
+
+    internal static void MakeToolWindow(nint hwnd)
+    {
+        uint style = GetWindowLongW(hwnd, -20);
+        uint old = SetWindowLongW(hwnd, -20, (style | WS_EX_TOOLWINDOW) & ~0x40000u);
+        LogFailure(old != 0 || Marshal.GetLastPInvokeError() == 0);
+        RoundCorners(hwnd);
+    }
 }

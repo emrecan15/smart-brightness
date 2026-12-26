@@ -4,17 +4,30 @@ using System.Drawing;
 
 namespace SmartBrightness;
 
-internal sealed record Display(string Id, string Name, Rectangle Bounds, bool Primary)
-{
-    public override string ToString() =>
-        $"{Name} · {Bounds.Width} × {Bounds.Height}{(Primary ? " (primary)" : "")}";
-}
+internal sealed record Display(string Id, string Name, Rectangle Bounds, bool Primary);
 
 internal sealed class BrightnessController
 {
-    // Keep disconnected displays for the lifetime of this session only.
     private readonly Dictionary<string, int> levels = new();
     private int defaultLevel = 50;
+
+    public BrightnessController(AppSettings? settings = null)
+    {
+        if (settings == null) return;
+        defaultLevel = settings.DefaultBrightness;
+        if (settings.RememberBrightness)
+            foreach (var pair in settings.Levels) Set(pair.Key, pair.Value);
+    }
+
+    public void Connect(string id) => levels.TryAdd(id, defaultLevel);
+
+    public void Store(AppSettings settings)
+    {
+        defaultLevel = settings.DefaultBrightness;
+        settings.Levels.Clear();
+        if (settings.RememberBrightness)
+            foreach (var pair in levels) settings.Levels[pair.Key] = pair.Value;
+    }
 
     public bool Paused { get; set; }
     public int Get(string id) => levels.GetValueOrDefault(id, defaultLevel);
@@ -33,10 +46,11 @@ internal sealed class BrightnessController
         levels[id] = percent;
     }
 
-    public void Reset()
+    public void Reset(int level = 100)
     {
+        _ = ToAlpha(level);
         levels.Clear();
-        defaultLevel = 100;
+        defaultLevel = level;
         Paused = false;
     }
 }

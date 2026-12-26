@@ -12,6 +12,8 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="Resources\siyahLogo.ico" />
+    <EmbeddedResource Include="SmartBrightness.ico" />
+    <Resource Include="SmartBrightness.ico" />
     <InternalsVisibleTo Include="SmartBrightness.Tests" />
   </ItemGroup>
 </Project>

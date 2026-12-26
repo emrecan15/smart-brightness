@@ -1,11 +1,15 @@
 # Run on an interactive Windows desktop after building Release. Temporarily dims all screens.
+param([string]$CaptureDirectory)
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
 public static class OrderProbe {
+    [DllImport("user32")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, uint flags);
+    [DllImport("user32")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+    [DllImport("user32")] public static extern bool GetWindowRect(IntPtr hwnd, out System.Drawing.Rectangle rect);
     [DllImport("user32", CharSet=CharSet.Unicode)]
     static extern IntPtr CreateWindowEx(uint ex, string type, string title, uint style,
         int x, int y, int w, int h, IntPtr owner, IntPtr menu, IntPtr instance, IntPtr param);
@@ -15,10 +19,22 @@ public static class OrderProbe {
     [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
     [DllImport("user32", CharSet=CharSet.Unicode)]
     static extern int GetClassName(IntPtr hwnd, StringBuilder name, int count);
-    [DllImport("user32")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32")] public static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32")] static extern IntPtr GetWindowDpiAwarenessContext(IntPtr hwnd);
+    [DllImport("user32")] static extern uint GetWindowLongW(IntPtr hwnd, int index);
+    public static void CheckToolWindow(IntPtr hwnd) {
+        uint style = GetWindowLongW(hwnd, -20);
+        if ((style & 0x40080) != 0x80) throw new Exception("Flyout is not a tool window");
+    }
     [DllImport("user32")] static extern bool AreDpiAwarenessContextsEqual(IntPtr a, IntPtr b);
     [DllImport("user32")] static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
+    public static void Key(IntPtr panel, int key) {
+        PostMessageW(panel, 0x100, new IntPtr(key), new IntPtr(1));
+        PostMessageW(panel, 0x101, new IntPtr(key), new IntPtr(0xC0000001));
+    }
+    public static void TrayClick(IntPtr panel) {
+        PostMessageW(panel, 0x8001, new IntPtr(1), new IntPtr(0x202));
+    }
     public static void CheckPanel(IntPtr panel, int pid) {
         if (!AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(panel), new IntPtr(-4)))
             throw new Exception("Panel is not PerMonitorV2");
@@ -57,7 +73,8 @@ public static class OrderProbe {
         } finally { DestroyWindow(probe); }
     }
 }
-'@
+'@ -ReferencedAssemblies System.Drawing
+[void][OrderProbe]::SetProcessDpiAwarenessContext([IntPtr](-4))
 $exe = (Resolve-Path "$PSScriptRoot\..\SmartBrightness\bin\Release\net10.0-windows\win-x64\SmartBrightness.exe").Path
 if (Get-Process SmartBrightness -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }) {
     throw 'Exit the Release build before testing.'
@@ -81,8 +98,45 @@ function Invoke-ControlButton($window, $id) {
     Start-Sleep -Milliseconds 150
 }
 
+function Save-WindowImage($window, $name) {
+    if (!$CaptureDirectory) { return }
+    Start-Sleep -Milliseconds 400
+    $handle = [IntPtr]$window.Current.NativeWindowHandle
+    $rect = [Drawing.Rectangle]::Empty
+    if (![OrderProbe]::GetWindowRect($handle, [ref]$rect)) { throw 'Cannot read window bounds' }
+    Write-Output "$name $rect"
+    $bitmap = [Drawing.Bitmap]::new(($rect.Width - $rect.X), ($rect.Height - $rect.Y))
+    $graphics = [Drawing.Graphics]::FromImage($bitmap)
+    $dc = $graphics.GetHdc()
+    try {
+        if (![OrderProbe]::PrintWindow($handle, $dc, 2)) { throw 'Capture failed' }
+    } finally { $graphics.ReleaseHdc($dc); $graphics.Dispose() }
+    $bitmap.Save((Join-Path $CaptureDirectory "$name.png"), [Drawing.Imaging.ImageFormat]::Png)
+    $bitmap.Dispose()
+}
+function Find-AppWindow($id) {
+    for ($i = 0; $i -lt 40; $i++) {
+        Start-Sleep -Milliseconds 100
+        $match = $root.FindAll([System.Windows.Automation.TreeScope]::Children, $filter) |
+            Where-Object { $_.Current.AutomationId -eq $id } | Select-Object -First 1
+        if ($match) { return $match }
+    }
+    throw "Missing window $id"
+}
+function Select-Option($window, $id) {
+    $option = Find-ControlById $window $id
+    $option.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    Start-Sleep -Milliseconds 200
+}
+$profileRoot = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+$directory = [IO.Directory]::CreateDirectory((Join-Path $profileRoot 'SmartBrightness'))
+$file = Join-Path $directory.FullName 'settings.json'
+'{"Language":"en","Theme":"Light"}' | Set-Content $file -Encoding ASCII
+$original = $env:LOCALAPPDATA
+try {
+$env:LOCALAPPDATA = $profileRoot
 foreach ($cycle in 1..2) {
-    $app = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden
+    $app = Start-Process -FilePath $exe -ArgumentList '--startup' -PassThru -WindowStyle Hidden
     try {
         Start-Sleep -Seconds 2
         if ($app.HasExited) { throw "Startup failed $($app.ExitCode)" }
@@ -98,25 +152,41 @@ foreach ($cycle in 1..2) {
             WorkingSetMiB = [Math]::Round($app.WorkingSet64 / 1MB, 1)
             PrivateMiB = [Math]::Round($app.PrivateMemorySize64 / 1MB, 1)
         }
+        $filter = [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $app.Id)
+        $root = [System.Windows.Automation.AutomationElement]::RootElement
+        if ($root.FindAll([System.Windows.Automation.TreeScope]::Children, $filter) |
+            Where-Object { $_.Current.AutomationId -eq 'TrayFlyout' }) { throw 'Startup was not silent' }
         [OrderProbe]::Verify($app.Id)
         Write-Output "Recovered above competing topmost window without changing foreground"
         $other = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden
         if (!$other.WaitForExit(5000) -or $other.ExitCode) { throw 'Second launch failed' }
-        $filter = [System.Windows.Automation.PropertyCondition]::new(
-            [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $app.Id)
-        $root = [System.Windows.Automation.AutomationElement]::RootElement
-        for ($i = 0; $i -lt 30; $i++) {
-            Start-Sleep -Milliseconds 100
-            $panel = $root.FindAll([System.Windows.Automation.TreeScope]::Children, $filter) |
-                Where-Object { $_.Current.Name -eq 'SmartBrightness' } | Select-Object -First 1
-            if ($panel) { break }
+        $panel = Find-AppWindow TrayFlyout
+        $handle = [IntPtr]$panel.Current.NativeWindowHandle
+        [OrderProbe]::CheckToolWindow($handle)
+        [OrderProbe]::Key($handle, 27)
+        Start-Sleep -Milliseconds 300
+        foreach ($iteration in 1..4) {
+            if ([OrderProbe]::IsWindowVisible($handle)) { throw 'Flyout failed to dismiss' }
+            [OrderProbe]::TrayClick($handle)
+            $panel = Find-AppWindow TrayFlyout
+            if ($iteration -lt 4) {
+                [OrderProbe]::TrayClick($handle)
+                Start-Sleep -Milliseconds 300
+            }
         }
-        if (!$panel) { throw 'Second launch did not open the panel' }
+        Save-WindowImage $panel "flyout-$cycle"
         $slider = (Find-ControlById $panel Level).GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+        if ($cycle -eq 1 -and $slider.Current.Value -ne 50) { throw 'Incorrect first-run brightness' }
+        if ($cycle -eq 2 -and $slider.Current.Value -ne 65) { throw 'Level not restored' }
+        $before = $slider.Current.Value
+        [OrderProbe]::Key($handle, 39)
+        Start-Sleep -Milliseconds 150
+        if ($slider.Current.Value -ne ($before + 1)) { throw 'Arrow key failed' }
         foreach ($value in 50..99) { $slider.SetValue($value) }
         [OrderProbe]::CheckPanel([IntPtr]$panel.Current.NativeWindowHandle, $app.Id)
         Invoke-ControlButton $panel PauseButton
-        if ((Find-ControlById $panel PauseButton).Current.Name -ne 'Resume') { throw 'Pause failed' }
+        if ((Find-ControlById $panel PauseButton).Current.Name -notin 'Resume',('S' + [char]252 + 'rd' + [char]252 + 'r')) { throw 'Pause failed' }
         Invoke-ControlButton $panel PauseButton
         if ($slider.Current.Value -ne 99) { throw 'Resume failed' }
         Invoke-ControlButton $panel ResetButton
@@ -125,11 +195,47 @@ foreach ($cycle in 1..2) {
         [OrderProbe]::ResetMessage([IntPtr]$panel.Current.NativeWindowHandle)
         Start-Sleep -Milliseconds 200
         if ($slider.Current.Value -ne 100) { throw 'Emergency reset message failed' }
-        Invoke-ControlButton $panel ExitButton
+        $slider.SetValue(65)
+        Invoke-ControlButton $panel SettingsButton
+        $settings = Find-AppWindow SettingsWindow
+        [OrderProbe]::CheckPanel([IntPtr]$settings.Current.NativeWindowHandle, $app.Id)
+        Save-WindowImage $settings "general-$cycle"
+        Select-Option $settings DisplayTab
+        $displayLevel = (Find-ControlById $settings Level).GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+        if ($displayLevel.Current.Value -ne 65) { throw 'Settings changed active brightness' }
+        Save-WindowImage $settings "display-$cycle"
+        Select-Option $settings AppearanceTab
+        Select-Option $settings DarkTheme
+        Save-WindowImage $settings "appearance-$cycle"
+        Select-Option $settings AboutTab
+        Save-WindowImage $settings "about-$cycle"
+        if ($cycle -eq 1) {
+            Select-Option $settings GeneralTab
+            $language = Find-ControlById $settings LanguageBox
+            $language.SetFocus()
+            [OrderProbe]::Key([IntPtr]$settings.Current.NativeWindowHandle, 35)
+            Start-Sleep -Milliseconds 300
+            if ((Find-ControlById $settings GeneralTab).Current.Name -ne 'Genel') { throw 'Language did not update' }
+        }
+        Invoke-ControlButton $settings ExitButton
         if (!$app.WaitForExit(5000) -or $app.ExitCode) { throw 'Exit failed' }
         Write-Output "Cycle $cycle passed"
+        if ($cycle -eq 1) {
+            $stored = Get-Content $file -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($stored.Theme -ne 'Dark') { throw 'Theme not saved' }
+            if ($stored.Language -ne 'tr') { throw 'Language not saved' }
+        }
     } finally {
         if (!$app.HasExited) { $app.Kill() }
         $app.Dispose()
     }
+}
+} finally {
+    $env:LOCALAPPDATA = $original
+    foreach ($name in 'settings.json','settings.json.bak') {
+        $item = Join-Path $directory.FullName $name
+        if (Test-Path -LiteralPath $item) { Remove-Item -LiteralPath $item }
+    }
+    [IO.Directory]::Delete($directory.FullName)
+    if (!(Get-ChildItem -Force -LiteralPath $profileRoot)) { [IO.Directory]::Delete($profileRoot) }
 }
