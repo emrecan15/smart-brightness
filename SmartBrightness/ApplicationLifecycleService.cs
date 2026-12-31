@@ -23,6 +23,7 @@ internal sealed class ApplicationLifecycleService : IDisposable
     private readonly OverlayService overlays = new(() => new NativeOverlay());
     private readonly TrayFlyout flyout;
     private SettingsWindow? settingsWindow;
+    private nint settingsHandle;
     private readonly WindowOrderService order;
     private readonly EventBatch topology;
     private readonly Forms.ContextMenuStrip menu = new();
@@ -92,10 +93,15 @@ internal sealed class ApplicationLifecycleService : IDisposable
             settingsWindow.Levels.Build(displays, brightness);
             settingsWindow.PreferencesChanged += PreferencesChanged;
             settingsWindow.Restore += () => Reset(restoreDefaults: true);
-            settingsWindow.Closed += (_, _) => settingsWindow = null;
+            settingsWindow.Closed += (_, _) =>
+            {
+                settingsWindow = null;
+                settingsHandle = 0;
+            };
             UpdateViews();
         }
         settingsWindow.Show();
+        if (settingsHandle == 0) settingsHandle = new WindowInteropHelper(settingsWindow).Handle;
         settingsWindow.Activate();
         RaiseControls();
     }
@@ -267,17 +273,21 @@ internal sealed class ApplicationLifecycleService : IDisposable
         tray.Update("SmartBrightness — " + tip);
     }
 
-    private void Recover()
+    private bool Recover()
     {
-        if (menu.Visible) return;
-        overlays.Raise();
+        if (!overlays.Active || menu.Visible) return false;
+        bool repaired = overlays.VerifyOrder(Environment.TickCount64);
         RaiseControls();
+        return repaired;
     }
 
     private void RaiseControls()
     {
-        if (settingsWindow?.IsVisible == true) Raise(new WindowInteropHelper(settingsWindow).Handle);
-        if (flyout.IsVisible) Raise(flyout.Handle);
+        if (!overlays.Active) return;
+        bool settingsVisible = settingsHandle != 0 && settingsWindow?.IsVisible == true;
+        if (settingsVisible && overlays.Covers(settingsHandle)) Raise(settingsHandle);
+        if (flyout.IsVisible && (overlays.Covers(flyout.Handle) ||
+            (settingsVisible && WindowStack.Above(settingsHandle, flyout.Handle)))) Raise(flyout.Handle);
         static void Raise(nint hwnd) => LogFailure(SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
             SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE));
     }

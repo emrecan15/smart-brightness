@@ -6,6 +6,7 @@ using static SmartBrightness.NativeMethods;
 
 namespace SmartBrightness.Tests;
 
+[Collection("Native desktop")]
 public class WindowsTests
 {
     [Fact]

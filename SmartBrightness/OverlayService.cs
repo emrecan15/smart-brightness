@@ -9,13 +9,22 @@ namespace SmartBrightness;
 
 internal interface IOverlay : IDisposable
 {
+    nint Handle { get; }
     void Apply(Rectangle bounds, byte alpha);
     void Raise();
 }
 
-internal sealed class OverlayService(Func<IOverlay> create) : IDisposable
+internal sealed class OverlayService(Func<IOverlay> create, Func<nint, Rectangle, nint>? findBlocker = null) : IDisposable
 {
-    private readonly Dictionary<string, IOverlay> windows = new();
+    private sealed class Entry(IOverlay window)
+    {
+        public readonly IOverlay Window = window;
+        public Rectangle Bounds;
+        public RepairLimit Limit;
+    }
+
+    private readonly Func<nint, Rectangle, nint> blocker = findBlocker ?? WindowStack.Blocker;
+    private readonly Dictionary<string, Entry> windows = new();
     public bool Active => windows.Count > 0;
 
     public bool Reconcile(IReadOnlyList<Display> displays, BrightnessController brightness)
@@ -32,9 +41,11 @@ internal sealed class OverlayService(Func<IOverlay> create) : IDisposable
 
             try
             {
-                if (!windows.TryGetValue(display.Id, out var window))
-                    windows.Add(display.Id, window = create());
-                window.Apply(display.Bounds, alpha);
+                if (!windows.TryGetValue(display.Id, out var entry))
+                    windows.Add(display.Id, entry = new Entry(create()));
+                entry.Window.Apply(display.Bounds, alpha);
+                if (entry.Bounds != display.Bounds) entry.Limit = default;
+                entry.Bounds = display.Bounds;
             }
             catch (Win32Exception ex)
             {
@@ -46,24 +57,38 @@ internal sealed class OverlayService(Func<IOverlay> create) : IDisposable
         return success;
     }
 
-    public void Raise()
+    public bool VerifyOrder(long now)
     {
-        foreach (var window in windows.Values)
+        bool repaired = false;
+        foreach (var entry in windows.Values)
         {
-            try { window.Raise(); }
+            if (!entry.Limit.Allow(blocker(entry.Window.Handle, entry.Bounds), now)) continue;
+            try
+            {
+                entry.Window.Raise();
+                repaired = true;
+            }
             catch (Win32Exception ex) { Trace.TraceError(ex.ToString()); }
         }
+        return repaired;
+    }
+
+    public bool Covers(nint control)
+    {
+        foreach (var entry in windows.Values)
+            if (WindowStack.Above(entry.Window.Handle, control)) return true;
+        return false;
     }
 
     private void Remove(string id)
     {
-        if (windows.Remove(id, out var window))
-            window.Dispose();
+        if (windows.Remove(id, out var entry))
+            entry.Window.Dispose();
     }
 
     public void Dispose()
     {
-        foreach (var window in windows.Values) window.Dispose();
+        foreach (var entry in windows.Values) entry.Window.Dispose();
         windows.Clear();
     }
 }

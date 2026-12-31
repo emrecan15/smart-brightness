@@ -75,7 +75,8 @@ public partial class TrayFlyout : Window
         int width = (int)Math.Ceiling(ActualWidth * scale);
         int height = (int)Math.Ceiling(ActualHeight * scale);
         var p = Place(anchor, work, width, height, (int)(10 * scale));
-        LogFailure(SetWindowPos(Handle, HWND_TOPMOST, p.X, p.Y, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE));
+        if (!GetWindowRect(Handle, out var current) || current.Left != p.X || current.Top != p.Y)
+            LogFailure(SetWindowPos(Handle, 0, p.X, p.Y, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER));
     }
 
     internal static System.Drawing.Point Place(Rectangle icon, Rectangle work, int width, int height, int gap)

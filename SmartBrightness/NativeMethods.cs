@@ -102,7 +102,21 @@ internal static class NativeMethods
     [DllImport(User)]
     internal static extern bool SetForegroundWindow(nint hwnd);
     [DllImport(User, SetLastError = true)]
-    private static extern uint GetWindowLongW(nint hwnd, int index);
+    internal static extern uint GetWindowLongW(nint hwnd, int index);
+    [DllImport(User)]
+    internal static extern nint GetWindow(nint hwnd, uint command);
+    [DllImport(User)]
+    internal static extern bool IsWindowVisible(nint hwnd);
+    [DllImport(User)]
+    internal static extern bool IsIconic(nint hwnd);
+    [DllImport(User)]
+    internal static extern bool ShowWindow(nint hwnd, int command);
+    [DllImport(User)]
+    internal static extern uint GetWindowThreadProcessId(nint hwnd, out uint processId);
+    [DllImport(User)]
+    internal static extern bool GetWindowRect(nint hwnd, out Rect bounds);
+    [DllImport("dwmapi.dll")]
+    internal static extern int DwmGetWindowAttribute(nint hwnd, int attribute, out uint value, int size);
     [DllImport(User, SetLastError = true)]
     private static extern uint SetWindowLongW(nint hwnd, int index, uint value);
     [DllImport("dwmapi.dll")]

@@ -108,6 +108,7 @@ public class DisplayTests
 
     private sealed class CountedWindow(Action release) : IOverlay
     {
+        public nint Handle => 0;
         public void Apply(System.Drawing.Rectangle bounds, byte alpha) { }
         public void Raise() { }
         public void Dispose() => release();

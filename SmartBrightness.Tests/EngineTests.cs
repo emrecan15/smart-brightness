@@ -107,6 +107,7 @@ public class EngineTests
 
     private sealed class Window : IOverlay
     {
+        public nint Handle => 0;
         public bool Fail;
         public int Disposals;
         public Rectangle Bounds;

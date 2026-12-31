@@ -8,8 +8,8 @@ SmartBrightness dims each Windows display below its hardware minimum. A transpar
 
 For **Windows 10 and 11, x64**. Both builds include the .NET desktop runtime. Choose one from [Releases](https://github.com/emrecan15/smart-brightness/releases).
 
-- **Installer** — Run `SmartBrightness-Setup-2.0.0-x64.exe` to install for your account. The installer adds a Start menu shortcut and offers a desktop shortcut. Exit SmartBrightness before upgrading. Uninstall from Windows Settings to remove the app and its startup entry. Your preferences stay on disk.
-- **Portable** — Extract `SmartBrightness-Portable-2.0.0-x64.zip` and run `SmartBrightness.exe`. Keep the folder in a stable location if you enable startup. Disable startup before moving or deleting the folder.
+- **Installer** — Run `SmartBrightness-Setup-<version>-x64.exe` to install for your account. The installer adds a Start menu shortcut and offers a desktop shortcut. Exit SmartBrightness before upgrading. Uninstall from Windows Settings to remove the app and its startup entry. Your preferences stay on disk.
+- **Portable** — Extract `SmartBrightness-Portable-<version>-x64.zip` and run `SmartBrightness.exe`. Keep the folder in a stable location if you enable startup. Disable startup before moving or deleting the folder.
 
 Exit any original WinForms copy first. It can run separately and double the dimming. The installer does not remove standalone copies.
 

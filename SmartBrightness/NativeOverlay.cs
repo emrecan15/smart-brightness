@@ -9,7 +9,7 @@ internal sealed class NativeOverlay : IOverlay
     private const string ClassName = "SmartBrightness.Dimmer";
     private static readonly WindowProc Procedure = HandleMessage;
     private static nint instance;
-    internal nint Handle { get; private set; }
+    public nint Handle { get; private set; }
     private Rectangle? lastBounds;
     private byte? lastAlpha;
 
@@ -48,13 +48,18 @@ internal sealed class NativeOverlay : IOverlay
             lastAlpha = alpha;
         }
         if (bounds == lastBounds) return;
-        Check(SetWindowPos(Handle, HWND_TOPMOST, bounds.X, bounds.Y, bounds.Width, bounds.Height,
-            SWP_SHOWWINDOW | SWP_NOACTIVATE));
+        // Topology changes only need a move/resize. Refresh verifies order separately.
+        uint flags = SWP_NOACTIVATE | (lastBounds == null ? SWP_SHOWWINDOW : SWP_NOZORDER);
+        Check(SetWindowPos(Handle, HWND_TOPMOST, bounds.X, bounds.Y, bounds.Width, bounds.Height, flags));
         lastBounds = bounds;
     }
 
-    public void Raise() => Check(SetWindowPos(Handle, HWND_TOPMOST, 0, 0, 0, 0,
-        SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW));
+    public void Raise()
+    {
+        if (IsIconic(Handle)) ShowWindow(Handle, 4); // SW_SHOWNOACTIVATE
+        Check(SetWindowPos(Handle, HWND_TOPMOST, 0, 0, 0, 0,
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW));
+    }
 
     public void Dispose()
     {
